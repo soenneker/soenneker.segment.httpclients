@@ -18,7 +18,7 @@ public sealed class SegmentOpenApiHttpClient : ISegmentOpenApiHttpClient
     private readonly IConfiguration _config;
     private readonly bool _ownsCachedClient;
 
-    private const string _prodBaseUrl = "https://api.segmentapis.com";
+    private static readonly Uri _prodBaseAddress = new("https://api.segmentapis.com");
 
     public SegmentOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration config) : this(httpClientCache, config, true)
     {
@@ -33,16 +33,17 @@ public sealed class SegmentOpenApiHttpClient : ISegmentOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(nameof(SegmentOpenApiHttpClient), (config: _config, baseUrl: _config["Segment:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(nameof(SegmentOpenApiHttpClient), _config, static config =>
         {
-            var apiKey = state.config.GetStringStrict("Segment:ApiToken");
-            string authHeaderName = state.config["Segment:AuthHeaderName"] ?? "Authorization";
-            string authHeaderValueTemplate = state.config["Segment:AuthHeaderValueTemplate"] ?? "Bearer {token}";
-            string authHeaderValue = authHeaderValueTemplate.Replace("{token}", apiKey, StringComparison.Ordinal);
+            string? baseUrl = config["Segment:ClientBaseUrl"];
+            var apiKey = config.GetStringStrict("Segment:ApiToken");
+            string authHeaderName = config["Segment:AuthHeaderName"] ?? "Authorization";
+            string? template = config["Segment:AuthHeaderValueTemplate"];
+            string authHeaderValue = template is null ? "Bearer " + apiKey : template.Replace("{token}", apiKey, StringComparison.Ordinal);
 
             return new HttpClientOptions
             {
-                BaseAddress = new Uri(state.baseUrl),
+                BaseAddress = baseUrl is null ? _prodBaseAddress : new Uri(baseUrl),
                 DefaultRequestHeaders = new Dictionary<string, string>
                 {
                     {authHeaderName, authHeaderValue},
