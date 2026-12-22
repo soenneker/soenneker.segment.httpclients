@@ -1,3 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
+using Soenneker.Segment.HttpClients.Registrars;
+using Soenneker.Segment.HttpClients.Abstract;
 using System;
 using System.Linq;
 using System.Threading;
@@ -9,6 +12,32 @@ namespace Soenneker.Segment.HttpClients.Tests;
 
 public sealed class ClientConfigurationTests
 {
+    [Test]
+    public async Task DisposingAScopePreservesTheSharedClient(CancellationToken cancellationToken)
+    {
+        IConfiguration config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["Segment:ApiToken"] = "sample";
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(config);
+        services.AddSegmentOpenApiHttpClientAsScoped();
+        await using var provider = services.BuildServiceProvider();
+        await using var remaining = provider.CreateAsyncScope();
+        var owner = remaining.ServiceProvider.GetRequiredService<ISegmentOpenApiHttpClient>();
+        var client = await owner.Get(cancellationToken);
+        using (var scope = provider.CreateScope())
+        {
+            var other = scope.ServiceProvider.GetRequiredService<ISegmentOpenApiHttpClient>();
+            if (!ReferenceEquals(client, await other.Get(cancellationToken)))
+                throw new InvalidOperationException("Expected a shared client across scopes.");
+        }
+
+        if (!ReferenceEquals(client, await owner.Get(cancellationToken)))
+            throw new InvalidOperationException("Scope disposal evicted the shared client.");
+        client.CancelPendingRequests();
+    }
+
     [Test]
     public async Task CachedClientAndNewProviderUseIndependentSettings(CancellationToken cancellationToken)
     {
